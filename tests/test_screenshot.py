@@ -258,3 +258,38 @@ def test_ignores_banner_in_bar_colour():
     for i in range(8):  # big white glyph blocks, as in banner titles
         d.rectangle((60 + 85 * i, 150, 110 + 85 * i, 230), fill=(255, 255, 255))
     assert detect_cards(img, layout) == []
+
+
+def test_tiny_first_batches_only_uncertain_cards(card_assets, monkeypatch):
+    from sekai_card_id.search import Match, TinyFirst
+
+    gallery, _, _ = _gallery(card_assets)
+    primary = Matcher(gallery, TinyEmbedder())
+    cascade = TinyFirst(primary)
+    cards = [fake_art(i) for i in range(3)]
+    masks = [None, None, [(0, 0, 1, 0.2)]]
+    trained = next(e for e in gallery.entries if e.state == "after_training")
+    normal = next(e for e in gallery.entries if e.card_id == trained.card_id and e.state == "normal")
+    other = next(e for e in gallery.entries if e.card_id != trained.card_id)
+
+    def match(entry, score):
+        return Match(entry, score, score, score, margin=0.2, accepted=True)
+
+    def fast(batch, top, occlusions):
+        assert top == 2 and batch == cards and occlusions == masks
+        return [
+            [match(normal, 0.99), match(trained, 0.98)],
+            [match(other, 0.99), match(normal, 0.75)],
+            [Match(other, 0.7, 0.7, 0.7, accepted=False), match(normal, 0.6)],
+        ]
+
+    def slow(batch, top, occlusions):
+        assert top == 1 and batch == cards[::2] and occlusions == masks[::2]
+        return [[match(trained, 0.96)], [match(normal, 0.97)]]
+
+    monkeypatch.setattr(cascade.fast, "match", fast)
+    monkeypatch.setattr(primary, "match", slow)
+    results = cascade.match(cards, top=1, occlusions=masks)
+    assert [row[0].entry for row in results] == [trained, other, normal]
+    assert [row[0].via_tiny for row in results] == [False, True, False]
+    assert all(len(row) == 1 for row in results)

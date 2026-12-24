@@ -31,3 +31,21 @@ def test_labelled_screenshots_are_recognised():
     assert run["top1"] == 1.0  # card and training state
     if matcher.reject:
         assert run["accepted"] == 1.0 and run["accepted_precision"] == 1.0
+
+
+def test_tiny_first_matches_labelled_cards():
+    from sekai_card_id.embedders import make_embedder
+    from sekai_card_id.evaluate import labelled_queries
+    from sekai_card_id.gallery import Gallery
+    from sekai_card_id.search import Matcher, TinyFirst
+
+    gallery = Gallery.load(Path(GALLERY))
+    primary = Matcher(gallery, make_embedder(gallery.meta["embedder"], weights=os.environ.get("SEKAI_WEIGHTS")))
+    cascade = TinyFirst(primary)
+    queries = labelled_queries(LABELS, gallery.entries, gallery.layout)
+    cards = [card for card, _ in queries]
+    results = cascade.match(cards)
+    assert [row[0].entry.key for row in results] == [entry.key for _, entry in queries]
+    assert sum(row[0].via_tiny for row in results) >= 72
+    unknown = cascade.fast.match(cards, exclude_card_ids=[{entry.card_id} for _, entry in queries])
+    assert not any(row[0].accepted for row in unknown)

@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw
 
 from .detect import CardBox, detect_cards
 from .preprocess import Layout
-from .search import Match, Matcher
+from .search import Match, Matcher, TinyFirst
 
 DEFAULT_MAX_TOP_CLIP = 0.35
 DEFAULT_GRID_COLS = 10  # the card list always has 10 columns, on phones and tablets
@@ -41,7 +41,7 @@ class ScanResult:
 
 
 def scan(
-    matcher: Matcher,
+    matcher: Matcher | TinyFirst,
     shots: list[Image.Image],
     detect_layout: Layout | None = None,
     top: int = 3,
@@ -121,7 +121,8 @@ def collect(sightings: list[Sighting]) -> dict:
 
     cards = []
     for card_id, group in by_card.items():
-        group.sort(key=lambda s: -s.best.score)
+        # Prefer the primary model across sightings. Scores are model-specific.
+        group.sort(key=lambda s: (s.best.via_tiny, -s.best.score))
         kept, seen_shots = [], set()
         for s in group:
             if s.shot in seen_shots:
@@ -136,6 +137,7 @@ def collect(sightings: list[Sighting]) -> dict:
                 "state": top.entry.state,
                 "score": _num(top.score),
                 "margin": _num(top.margin),
+                **({"via_tiny": True} if top.via_tiny else {}),
                 "accepted": top.accepted,  # None: no reject thresholds fitted for this gallery
                 "seen": [s.where() for s in kept],
             }

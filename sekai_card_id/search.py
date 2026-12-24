@@ -20,12 +20,12 @@ side for both the embedding and the pixel comparison.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from PIL import Image
 
-from .embedders import Embedder
+from .embedders import Embedder, TinyEmbedder
 from .gallery import Gallery, fingerprint
 from .masterdata import CardEntry
 from .preprocess import Box, apply_masks, art_from_card, art_template_variants, keep_mask
@@ -39,6 +39,7 @@ class Match:
     ncc: float | None
     margin: float = 0.0  # score lead over the best candidate of another card
     accepted: bool | None = None  # None when no reject thresholds are configured
+    via_tiny: bool = False
 
 
 def _zero_mean_l2(x: np.ndarray) -> np.ndarray:
@@ -166,3 +167,47 @@ class Matcher:
                 matches.append(m)
             results.append(matches)
         return results
+
+
+class TinyFirst:
+    """Optional scan accelerator. Construct once per loaded gallery.
+
+    Build the cheap index directly from the released masked thumbnails. The
+    thresholds are independent of the fallback's scores and were calibrated
+    on the 80 labelled crops with 32px templates and default re-ranking.
+    """
+
+    def __init__(self, fallback: Matcher):
+        self.fallback = fallback
+        self.layout = fallback.layout
+        gallery = fallback.gallery
+        if fallback.template_size != 32:
+            raise ValueError("tiny-first requires 32px gallery templates")
+        tiny = TinyEmbedder()
+        vectors = tiny.embed([Image.fromarray(t) for t in gallery.templates])
+        meta = dict(gallery.meta, embedder=tiny.spec, dim=vectors.shape[1], fingerprint=fingerprint(tiny, self.layout, 32))
+        index = replace(gallery, meta=meta, embeddings=vectors, reject=None)
+        self.fast = Matcher(index, tiny, reject={"min_score": 0.95, "min_margin": 0.10})
+
+    def match(self, cards: list[Image.Image], top: int = 3, occlusions: list[list[Box] | None] | None = None):
+        if not cards:
+            return []
+        masks = occlusions if occlusions is not None else [None] * len(cards)
+        if len(masks) != len(cards):
+            raise ValueError("expected one occlusion list per card")
+        results = self.fast.match(cards, top=max(2, top), occlusions=masks)
+        pending = []
+        for i, row in enumerate(results):
+            # Matcher.margin ignores alternative training states. Require
+            # separation from the runner-up too, even for the same card.
+            if len(row) < 2 or not row[0].accepted or row[0].score - row[1].score < 0.05:
+                pending.append(i)
+            else:
+                row[0].via_tiny = True
+        if pending:
+            slow = self.fallback.match(
+                [cards[i] for i in pending], top=top, occlusions=[masks[i] for i in pending]
+            )
+            for i, row in zip(pending, slow, strict=True):
+                results[i] = row
+        return [row[:top] for row in results]
