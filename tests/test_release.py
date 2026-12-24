@@ -151,3 +151,51 @@ def test_service_loads_only_verified_fp32_releases(published, tmp_path, monkeypa
         f.write(b"corrupt")
     with pytest.raises(ValueError, match="Checksum mismatch"):
         load_release()
+
+
+def test_api_container(published, tmp_path):
+    """Exercise the actual image entrypoint and ONNX fallback using an offline release."""
+    import os
+    import subprocess
+    import time
+    from pathlib import Path
+
+    import httpx
+
+    image = os.environ.get("SEKAI_TEST_IMAGE")
+    if not image:
+        pytest.skip("set SEKAI_TEST_IMAGE to a locally built API image")
+    out = tmp_path / "dist"
+    manifest = pack({"fp32": published["a"]}, out)
+    args = [
+        "docker", "run", "-d", "--read-only", "--tmpfs", "/tmp:rw,size=128m",
+        "-p", "127.0.0.1::8000", "-v", f"{out}:/release:ro",
+        "-e", "SEKAI_RELEASE_DIR=/release", image,
+    ]
+    cid = subprocess.check_output(args, text=True).strip()
+    try:
+        addr = subprocess.check_output(["docker", "port", cid, "8000/tcp"], text=True).strip()
+        with httpx.Client(base_url=f"http://{addr}", trust_env=False) as client:
+            for _ in range(100):
+                try:
+                    health = client.get("/healthz")
+                    break
+                except httpx.TransportError:
+                    time.sleep(0.2)
+            else:
+                pytest.fail("API did not start")
+            assert health.json()["gallery"] == manifest["variants"]["fp32"]["content_hash"]
+            shot = Path(__file__).parent / "fixtures/screenshots/card_list_2000x923_a.webp"
+            response = client.post("/scan", files={"files": (shot.name, shot.read_bytes())})
+            assert response.status_code == 202
+            for _ in range(100):
+                job = client.get(response.json()["url"]).json()
+                if job["status"] in ("failed", "done"):
+                    break
+                time.sleep(0.2)
+            assert job["status"] == "done"
+            assert job["result"]["screenshots"] == [{"index": 0, "detected": 40, "rejected": None}]
+            assert job["result"]["detections"] == 40
+    finally:
+        subprocess.run(["docker", "logs", cid], check=False)
+        subprocess.run(["docker", "rm", "-f", cid], check=True)
