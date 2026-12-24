@@ -135,3 +135,19 @@ def test_cli_pack(published, tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["changed"] is False
     assert main([*args, "--previous-manifest", str(tmp_path / "missing.json")]) == 0  # unreadable: treat as changed
     assert json.loads(capsys.readouterr().out)["changed"] is True
+
+
+def test_service_loads_only_verified_fp32_releases(published, tmp_path, monkeypatch):
+    from sekai_card_id.serving import load_release
+
+    out = tmp_path / "dist"
+    manifest = pack({"fp32": published["a"]}, out)
+    monkeypatch.setenv("SEKAI_RELEASE_DIR", str(out))
+    snapshot = load_release()
+    assert snapshot.version == manifest["variants"]["fp32"]["content_hash"]
+    assert snapshot.matcher.fallback.embedder.batch_size == 4
+    assert load_release(snapshot.version) is None
+    with (out / "embedder-fp32.onnx").open("ab") as f:
+        f.write(b"corrupt")
+    with pytest.raises(ValueError, match="Checksum mismatch"):
+        load_release()
