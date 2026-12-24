@@ -4,14 +4,24 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: pip
-      - run: pip install -e ".[dev]"
+      - run: pip install -e ".[dev,api]"
       - run: pytest -q
+      - name: Build and smoke-test the API image
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+        run: |
+          docker build -t sekai-card-id:ci .
+          SEKAI_TEST_IMAGE=sekai-card-id:ci pytest -q tests/test_release.py::test_api_container
