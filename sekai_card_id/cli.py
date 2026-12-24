@@ -288,6 +288,12 @@ def cmd_scan(args) -> int:
     detect_layout = Layout.load(args.layout) if args.layout else None
     if not matcher.reject:
         print("warning: no reject thresholds for this gallery; run `eval --fit-reject` first", file=sys.stderr)
+    if args.tiny_first:
+        from .search import TinyFirst
+
+        if args.min_score is not None or args.min_margin is not None:
+            raise ValueError("tiny-first uses separate thresholds and cannot override rejection settings")
+        matcher = TinyFirst(matcher)
     shots = [load_image(p) for p in args.images]
     res = scan(matcher, shots, detect_layout, grid_cols=args.grid_cols)
     result = collect(res.sightings)
@@ -447,6 +453,7 @@ def main(argv=None) -> int:
     sp.add_argument("images", nargs="+")
     sp.add_argument("--layout", help="layout for card detection (default: the gallery's)")
     sp.add_argument("--debug-dir", help="write annotated screenshots, crops and a pre-filled labels.csv")
+    sp.add_argument("--tiny-first", action="store_true", help="try a high-confidence thumbnail match before the model")
     sp.add_argument("--grid-cols", type=int, help="reject screenshots whose cards do not fill this many columns (0: off)")
     sp.set_defaults(func=cmd_scan)
 

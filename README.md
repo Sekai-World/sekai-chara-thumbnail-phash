@@ -260,6 +260,12 @@ JP、EN、TW、KR、CN 用同一份底库，不需要按服务器另建。底库
 
 1. 在目标服务器上用 `sekai-card-id bench` 实测 int8 和 fp32，决定用哪个变体（没有 VNNI 的 E5-1650 v4 上 int8 只快约 9%，见 [ONNX](#onnx部署时不需要-torch)）。
 2. 收集其他设备（平板、不同屏幕比例）、其他服务器（EN/TW/KR/CN，底库不用另建，见上，但界面是否和 JP 一样没确认过）以及滚到一半的真实截图，补充到 `tests/fixtures/screenshots/` 和 `labels.csv`。样本越多，拒识阈值越可靠；int8 的拒识余量更薄，更需要这些样本。
-3. 如果 int8 在目标机器上没有明显收益，或者想进一步提速：可以先用 tiny 特征（约 0.7 ms/张）预筛，只对把握不大的卡再跑 DINOv2。但 tiny 对定位偏差比较敏感（偏移 10% 时只有 68%），需要先有其他设备的样本再决定。
+3. Validate the optional tiny-first scan on more devices before enabling it by default.
 4. 可选：识别 `Lv`、专精等级等信息，一起导入。
 5. 目前的零训练基线在真实数据上已经够用，暂时不需要微调。
+
+### Experimental tiny-first scan
+
+Run `sekai-card-id scan --tiny-first shot.png` with the usual gallery and model options. In a long-lived service, construct `TinyFirst(matcher)` once per gallery and pass it to `scan`. The in-memory index uses the gallery's masked 32px templates. No extra download is needed.
+
+The fast path requires a score of at least 0.95, a lead of 0.10 over other cards and 0.05 over the runner-up including alternate training states. Only uncertain crops go to the primary model. Fast matches carry `via_tiny: true` in `cards`. Scores are model-specific, so deduplication prefers accepted primary matches. The primary model still loads at startup. Acceptance may differ from a primary-only scan.
