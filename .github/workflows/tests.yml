@@ -33,7 +33,7 @@ jobs:
     timeout-minutes: 15
     concurrency: zot-main
     env:
-      IMAGE: zot-push.dna.moe/sekai-card-id
+      IMAGE: zot-push.dna.moe/sekai-world/sekai-card-id
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
